@@ -1,0 +1,5 @@
+engine,query,run,workgroup,query_execution_id,state,error,client_wall_ms,engine_execution_ms,total_execution_ms,queue_ms,data_scanned_bytes,dpu_count,dpu_consumed_ms,cost_usd,cost_note
+duckdb,q1_count_by_kingdom,0,athena-bench-duck-us-east-1,00000000-ficticio-q1,SUCCEEDED,,4000,1500,1800,50,53687091200,4.0,8000.0,0.0007777777777777777,estimado: DPU-ms x 0.35/DPU-h
+trino,q1_count_by_kingdom,0,athena-bench-trino-us-east-1,00000000-ficticio-q2,SUCCEEDED,,4000,1500,1800,50,53687091200,,,0.244140625,estimado: TB escaneado x 5.00 (min 10 MB)
+duckdb,q2_species_per_year,0,athena-bench-duck-us-east-1,00000000-ficticio-q3,SUCCEEDED,,4000,1500,1800,50,53687091200,4.0,8000.0,0.0007777777777777777,estimado: DPU-ms x 0.35/DPU-h
+trino,q2_species_per_year,0,athena-bench-trino-us-east-1,00000000-ficticio-q4,SUCCEEDED,,4000,1500,1800,50,53687091200,,,0.244140625,estimado: TB escaneado x 5.00 (min 10 MB)

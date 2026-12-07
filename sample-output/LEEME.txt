@@ -1,0 +1,2 @@
+DATOS FICTICIOS generados con el cliente simulado de tests/test_bench.py.
+Solo muestran el formato del CSV. No son mediciones de AWS.

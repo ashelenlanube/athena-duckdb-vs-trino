@@ -1,0 +1,246 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Demo Athena powered by DuckDB (Preview) vs Athena engine version 3 (Trino)
+  sobre GBIF (AWS Open Data, Parquet, us-east-1). Crea: bucket de resultados v3,
+  base y tabla Glue, dos workgroups y una politica IAM minima (no adjunta a nadie).
+  AVISO: la Preview de DuckDB SE COBRA ($0.35/DPU-hora). Desplegar solo con aprobacion.
+
+Parameters:
+  GbifSnapshot:
+    Type: String
+    Default: "2026-11-01"
+    AllowedPattern: "^\\d{4}-\\d{2}-\\d{2}$"
+    Description: >
+      Carpeta de snapshot de GBIF (s3://gbif-open-data-us-east-1/occurrence/<fecha>/occurrence.parquet/).
+      NO VERIFICADO: comprueba que existe con
+      aws s3 ls --no-sign-request s3://gbif-open-data-us-east-1/occurrence/
+  DuckDbMaxDpu:
+    Type: String
+    Default: "32"
+    AllowedValues: ["4", "8", "16", "32", "60"]
+    Description: Guardrail de costo del workgroup DuckDB (max-dpu-count). >= 8 permite multi-worker.
+  TrinoBytesCutoff:
+    Type: Number
+    Default: 214748364800
+    MinValue: 10000000
+    Description: Corte por bytes escaneados del workgroup v3 (200 GiB = ~1 USD por consulta). DuckDB lo ignora.
+  CreateDuckDbWorkgroup:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      "false" si CloudFormation rechaza el workgroup DuckDB; entonces crealo con
+      scripts/create-duckdb-workgroup-cli.sh.
+
+Rules:
+  OnlyUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, us-east-1]
+        AssertDescription: >
+          El bucket publico de GBIF esta en us-east-1 y DuckDB en Athena no lee S3 cross-Region.
+
+Conditions:
+  MakeDuckDbWorkgroup: !Equals [!Ref CreateDuckDbWorkgroup, "true"]
+
+Resources:
+  # Resultados del workgroup v3. El workgroup DuckDB usa managed query results (sin bucket).
+  ResultsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-query-results
+            Status: Enabled
+            ExpirationInDays: 1
+
+  ResultsBucketTlsOnly:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ResultsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ResultsBucket.Arn
+              - !Sub "${ResultsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  GbifDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: gbif_bench
+        Description: Demo Athena DuckDB vs v3 (tabla externa sobre datos publicos de GBIF)
+
+  # Tabla Hive en Parquet registrada en Glue: requisito para que DuckDB Scales pueda
+  # usar varios workers. read_parquet('s3://...') directo queda limitado a 1 worker (4 DPU).
+  # Solo se declara un subconjunto de columnas escalares (Parquet se lee por nombre).
+  # NO VERIFICADO: nombres y tipos de columnas contra el esquema real del snapshot.
+  GbifOccurrenceTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GbifDatabase
+      TableInput:
+        Name: occurrence
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          EXTERNAL: "TRUE"
+        StorageDescriptor:
+          Location: !Sub "s3://gbif-open-data-us-east-1/occurrence/${GbifSnapshot}/occurrence.parquet/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - { Name: gbifid, Type: bigint }
+            - { Name: kingdom, Type: string }
+            - { Name: phylum, Type: string }
+            - { Name: family, Type: string }
+            - { Name: species, Type: string }
+            - { Name: countrycode, Type: string }
+            - { Name: basisofrecord, Type: string }
+            - { Name: decimallatitude, Type: double }
+            - { Name: decimallongitude, Type: double }
+            - { Name: individualcount, Type: int }
+            - { Name: year, Type: int }
+            - { Name: month, Type: int }
+
+  TrinoWorkgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "athena-bench-trino-${AWS::Region}"
+      Description: Athena engine version 3 (Trino) para la comparativa
+      RecursiveDeleteOption: true
+      State: ENABLED
+      WorkGroupConfiguration:
+        EngineVersion:
+          SelectedEngineVersion: Athena engine version 3
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: false
+        BytesScannedCutoffPerQuery: !Ref TrinoBytesCutoff
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${ResultsBucket}/trino/"
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+
+  # NO VERIFICADO: que CloudFormation acepte "DuckDB" en SelectedEngineVersion y la
+  # clasificacion athena-execution-properties. El esquema de CloudFormation (cfn-lint 1.61.0)
+  # acepta la estructura; el valor solo se valida al desplegar.
+  # Nota: el ejemplo de CLI publicado usa la clave "Classification"; el modelo del SDK
+  # (boto3 1.44.19) y el esquema de CloudFormation usan "Name".
+  DuckDbWorkgroup:
+    Type: AWS::Athena::WorkGroup
+    Condition: MakeDuckDbWorkgroup
+    Properties:
+      Name: !Sub "athena-bench-duck-${AWS::Region}"
+      Description: Athena powered by DuckDB (Preview) para la comparativa
+      RecursiveDeleteOption: true
+      State: ENABLED
+      WorkGroupConfiguration:
+        EngineVersion:
+          SelectedEngineVersion: DuckDB
+        PublishCloudWatchMetricsEnabled: false
+        ManagedQueryResultsConfiguration:
+          Enabled: true
+        EngineConfiguration:
+          Classifications:
+            - Name: athena-execution-properties
+              Properties:
+                min-dpu-count: "1"
+                max-dpu-count: !Ref DuckDbMaxDpu
+
+  # Politica minima para quien ejecute bench/bench.py. No se adjunta a nadie:
+  # adjuntala tu a tu usuario o rol si no usas credenciales de administrador.
+  BenchRunnerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Permisos minimos para ejecutar la comparativa Athena DuckDB vs v3
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # athena:GetQueryResultStream (streaming Arrow) no hace falta: bench.py no lo usa.
+          - Sid: AthenaOnBenchWorkgroups
+            Effect: Allow
+            Action:
+              - athena:StartQueryExecution
+              - athena:GetQueryExecution
+              - athena:GetQueryResults
+              - athena:StopQueryExecution
+              - athena:GetWorkGroup
+            Resource:
+              - !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/athena-bench-trino-${AWS::Region}"
+              - !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/athena-bench-duck-${AWS::Region}"
+          - Sid: GlueReadBenchTable
+            Effect: Allow
+            Action:
+              - glue:GetDatabase
+              - glue:GetDatabases
+              - glue:GetTable
+              - glue:GetTables
+              - glue:GetPartitions
+            Resource:
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/gbif_bench"
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/gbif_bench/*"
+          - Sid: ReadGbifPublicData
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:ListBucket
+              - s3:GetBucketLocation
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::gbif-open-data-us-east-1"
+              - !Sub "arn:${AWS::Partition}:s3:::gbif-open-data-us-east-1/occurrence/*"
+          - Sid: TrinoResultsBucket
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:ListBucket
+              - s3:GetBucketLocation
+              - s3:AbortMultipartUpload
+            Resource:
+              - !GetAtt ResultsBucket.Arn
+              - !Sub "${ResultsBucket.Arn}/*"
+          - Sid: AthenaServiceLinkedRoleForDuckDb
+            Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::*:role/aws-service-role/ops.athena.amazonaws.com/AWSServiceRoleForAmazonAthena"
+            Condition:
+              StringEquals:
+                iam:AWSServiceName: ops.athena.amazonaws.com
+
+Outputs:
+  Database:
+    Value: !Ref GbifDatabase
+  TrinoWorkgroupName:
+    Value: !Ref TrinoWorkgroup
+  DuckDbWorkgroupName:
+    Value: !If [MakeDuckDbWorkgroup, !Ref DuckDbWorkgroup, !Sub "athena-bench-duck-${AWS::Region} (crear por CLI)"]
+  ResultsBucketName:
+    Value: !Ref ResultsBucket
+  BenchRunnerPolicyArn:
+    Value: !Ref BenchRunnerPolicy
