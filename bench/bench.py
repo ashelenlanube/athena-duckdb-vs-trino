@@ -86,7 +86,29 @@ class Run:
 CSV_FIELDS = [f for f in Run.__dataclass_fields__ if f != "finished_at"]
 
 
-def load_queries(queries_dir: Path, only: Optional[set[str]] = None) -> dict[str, dict[str, str]]:
+SUITES = ("base", "large", "all")
+LARGE_SCAN_BYTES = 100 * 10 ** 9   # umbral de la afirmación de AWS ("100 GB o más")
+DEFAULT_TIMEOUT_S = {"base": 300, "large": 900, "all": 900}
+
+
+def suite_dirs(queries_dir: Path, suite: str) -> list[Path]:
+    """base = queries/ (Q1-Q4, 0.2-28 GB); large = queries/large/ (Q5-Q6, >100 GB)."""
+    return {"base": [queries_dir], "large": [queries_dir / "large"],
+            "all": [queries_dir, queries_dir / "large"]}[suite]
+
+
+def load_suite(queries_dir: Path, suite: str, only: Optional[set[str]] = None) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for d in suite_dirs(queries_dir, suite):
+        # En "all", --only puede vaciar una de las dos carpetas: solo se exige algo al final.
+        out.update(load_queries(d, only, allow_empty=True))
+    if not out:
+        raise SystemExit("No hay consultas que ejecutar.")
+    return out
+
+
+def load_queries(queries_dir: Path, only: Optional[set[str]] = None,
+                 allow_empty: bool = False) -> dict[str, dict[str, str]]:
     """Devuelve {nombre: {"duckdb": sql, "trino": sql}}; exige el par en ambos motores."""
     out: dict[str, dict[str, str]] = {}
     duck = {p.stem: p for p in sorted((queries_dir / "duckdb").glob("*.sql"))}
@@ -97,7 +119,7 @@ def load_queries(queries_dir: Path, only: Optional[set[str]] = None) -> dict[str
         if only and name.split("_")[0] not in only and name not in only:
             continue
         out[name] = {"duckdb": duck[name].read_text().strip(), "trino": trino[name].read_text().strip()}
-    if not out:
+    if not out and not allow_empty:
         raise SystemExit("No hay consultas que ejecutar.")
     return out
 
@@ -211,15 +233,22 @@ def write_csv(results: list[Run], path: Path) -> None:
 
 
 def summarize(results: list[Run]) -> str:
-    lines = [f"{'consulta':32} {'motor':7} {'ok/n':>5} {'mediana ms':>11} {'USD total':>10}"]
+    lines = [f"{'consulta':32} {'motor':7} {'ok/n':>5} {'mediana ms':>11} {'GB med':>7} {'USD total':>10}"]
     keys = sorted({(r.query, r.engine) for r in results})
+    small_large = []
     for q, e in keys:
         rs = [r for r in results if r.query == q and r.engine == e]
         ok = [r for r in rs if r.state == "SUCCEEDED"]
         med = statistics.median([r.engine_execution_ms or r.client_wall_ms for r in ok]) if ok else float("nan")
+        scanned = [r.data_scanned_bytes for r in ok if r.data_scanned_bytes is not None]
+        gb = statistics.median(scanned) / 10 ** 9 if scanned else float("nan")
         cost = sum(r.cost_usd or 0 for r in rs)
-        lines.append(f"{q:32} {e:7} {len(ok):>2}/{len(rs):<2} {med:>11.0f} {cost:>10.5f}")
+        lines.append(f"{q:32} {e:7} {len(ok):>2}/{len(rs):<2} {med:>11.0f} {gb:>7.1f} {cost:>10.5f}")
+        if "_large_" in q and scanned and statistics.median(scanned) < LARGE_SCAN_BYTES:
+            small_large.append(f"{q} ({e}: {gb:.1f} GB)")
     lines.append(f"TOTAL estimado USD (solo Athena; S3/Glue aparte): {sum(r.cost_usd or 0 for r in results):.4f}")
+    if small_large:
+        lines.append("AVISO: consultas de la suite large por debajo de 100 GB escaneados: " + ", ".join(small_large))
     return "\n".join(lines)
 
 
@@ -229,13 +258,13 @@ def plan(queries: dict[str, dict[str, str]], runs: int, warmup: int, args) -> st
     worst_trino = n * args.trino_cutoff_bytes / TB * TRINO_USD_PER_TB
     return (
         "MODO PLAN (no se llamó a AWS). Para ejecutar de verdad añade --yes-i-accept-charges.\n"
-        f"  Región: {args.region} | DB: {args.database}\n"
+        f"  Región: {args.region} | DB: {args.database} | Suite: {args.suite} | Timeout: {args.query_timeout}s\n"
         f"  Workgroups: duckdb={args.duck_wg} trino={args.trino_wg}\n"
         f"  Consultas: {', '.join(queries)}\n"
         f"  Ejecuciones: {n} por motor ({runs} medidas + {warmup} de calentamiento)\n"
         f"  Tope teórico (guardrails, NO estimación): DuckDB <= {worst_duck:.2f} USD "
         f"({args.max_dpu} DPU x {args.query_timeout}s), v3 <= {worst_trino:.2f} USD (corte por bytes).\n"
-        "  Estimación realista: ver README (no medida)."
+        "  Estimación realista: ver README (suite large: ~130 GB por consulta, ~0.6 USD por corrida en v3)."
     )
 
 
@@ -262,10 +291,13 @@ def main(argv: Optional[list[str]] = None, client_factory=make_client) -> int:
     p.add_argument("--trino-wg", default="athena-bench-trino-us-east-1")
     p.add_argument("--database", default="gbif_bench")
     p.add_argument("--queries-dir", type=Path, default=Path(__file__).resolve().parent.parent / "queries")
+    p.add_argument("--suite", choices=SUITES, default="base",
+                   help="base: Q1-Q4 (0.2-28 GB). large: Q5-Q6 (>100 GB cada una). all: las seis")
     p.add_argument("--only", help="lista separada por comas, p. ej. q1,q3")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--warmup", type=int, default=0)
-    p.add_argument("--query-timeout", type=int, default=300, help="segundos; luego StopQueryExecution")
+    p.add_argument("--query-timeout", type=int, default=None,
+                   help="segundos; luego StopQueryExecution (por defecto 300 en base, 900 en large/all)")
     p.add_argument("--stats-wait", type=int, default=240, help="segundos máximos esperando métricas")
     p.add_argument("--max-dpu", default="32", help="solo para el cálculo del tope en modo plan")
     p.add_argument("--trino-cutoff-bytes", type=int, default=214748364800)
@@ -275,7 +307,9 @@ def main(argv: Optional[list[str]] = None, client_factory=make_client) -> int:
     args = p.parse_args(argv)
 
     only = set(args.only.split(",")) if args.only else None
-    queries = load_queries(args.queries_dir, only)
+    queries = load_suite(args.queries_dir, args.suite, only)
+    if args.query_timeout is None:
+        args.query_timeout = DEFAULT_TIMEOUT_S[args.suite]
     if args.runs < 1:
         p.error("--runs debe ser >= 1")
 

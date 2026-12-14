@@ -42,7 +42,8 @@ sobre el dataset público **GBIF Species Occurrences** (AWS Open Data, Parquet, 
 | Ruta | Qué es |
 |---|---|
 | `template.yaml` | CloudFormation: bucket de resultados de v3, base y tabla en Glue, dos workgroups y una política IAM mínima (no se adjunta a nadie) |
-| `queries/duckdb/`, `queries/trino/` | Las 4 consultas, en el dialecto de cada motor |
+| `queries/duckdb/`, `queries/trino/` | Las 4 consultas base, en el dialecto de cada motor |
+| `queries/large/` | Suite de más de 100 GB (Q5, Q6) con la misma estructura |
 | `queries/dialect-pitfalls.sql` | Diferencias silenciosas entre los motores (`5/2`, `regexp_replace`, `concat`…). No forma parte del benchmark |
 | `bench/bench.py` | Ejecuta, espera las métricas de facturación, calcula el costo y escribe un CSV |
 | `tests/test_bench.py` | Tests sin conexión: cliente simulado y validación con `Stubber` contra el modelo de la API de Athena |
@@ -61,6 +62,31 @@ sobre el dataset público **GBIF Species Occurrences** (AWS Open Data, Parquet, 
 | Q2 | Especies distintas (aproximado) por año | `approx_count_distinct` (DuckDB) / `approx_distinct` (Trino) |
 | Q3 | Filtro, agregación y top 20 países | Ninguna. La división usa `CAST(... AS DOUBLE)` para que dé lo mismo en los dos motores |
 | Q4 | Mediana aproximada por familia | `approx_quantile` (DuckDB) / `approx_percentile` (Trino) |
+
+### Suite large: consultas de más de 100 GB (`queries/large/`)
+
+Q1–Q4 escanean entre 0.2 y 28 GB, por debajo de los "100 GB o más" en los que AWS dice que DuckDB es
+hasta 2x más rápido y 50% más barato. La suite `large` comprueba esa afirmación a escala.
+
+Tamaños por columna **estimados** a partir de los footers Parquet de 40 archivos elegidos al azar
+del snapshot `2026-11-01` (272 GB, 10 346 archivos, ~3.7 mil millones de filas). Las estimaciones de Q2 y Q3
+coinciden con lo medido (±10%).
+
+| # | Qué mide | Columnas pesadas | Escaneo estimado |
+|---|---|---|---|
+| Q5 | Perfil por dataset: distintos aproximados de `occurrenceid`, `catalognumber` y `locality` | occurrenceid, catalognumber, locality, lat/lon | ~133 GB |
+| Q6 | Agregación de alta cardinalidad: celda de 1 grado × `scientificname`, top 100 | occurrenceid, locality, lat/lon, scientificname | ~127 GB |
+
+```bash
+python bench/bench.py --suite large --runs 3                                  # plan, gratis
+python bench/bench.py --suite large --runs 3 --yes-i-accept-charges --out results/results-large.csv
+```
+
+- **Hay que volver a desplegar** (`deploy.sh`) para que la tabla de Glue tenga las columnas nuevas. Solo se actualiza la tabla.
+- El timeout por defecto sube a 900 s en `large` y `all`. Las dos consultas caben bajo el corte de 200 GiB de v3.
+- El resumen incluye los GB escaneados (mediana) y avisa si alguna consulta `large` escanea menos de 100 GB.
+- **Costo estimado (NO medido):** v3 ≈ 0.6 USD por consulta, unos 3.6 USD con 3 corridas. DuckDB, extrapolando lo medido en Q3 (28 GB ≈ 0.04 USD), ≈ 0.2 USD por consulta, unos 1.2 USD con 3 corridas.
+- `--suite all` ejecuta las seis consultas.
 
 ## Requisitos
 
@@ -142,6 +168,6 @@ aws athena list-work-groups --region us-east-1 --query "WorkGroups[?starts_with(
 
 1. **Workgroup DuckDB en CloudFormation:** que acepte `SelectedEngineVersion: DuckDB` y la clasificación `athena-execution-properties`. El esquema de cfn-lint 1.61.0 acepta la estructura, pero el valor solo se valida al desplegar.
 2. **Clave de la clasificación:** el ejemplo de CLI publicado en el anuncio usa `"Classification"`, pero el modelo de boto3 1.44.19 **rechaza** esa clave y exige `"Name"`. La plantilla y el script usan `Name`, y el script por CLI reintenta con `Classification` si falla.
-3. **Esquema de GBIF:** nombres y tipos de las columnas declaradas, y que exista el snapshot `2026-11-01`. `precheck.sh` comprueba la carpeta.
+3. ~~**Esquema de GBIF**~~: comprobado el 2026-12-13 contra el footer Parquet del snapshot `2026-11-01`. `gbifid` es `string` en el Parquet, no `bigint`, y la plantilla ya está corregida.
 4. **Columnas de tipo array en el Parquet de GBIF:** si cuentan como "columnas binarias", que según la doc fuerzan un solo worker.
 5. **Permiso `athena:GetQueryResultStream`:** cfn-lint no lo reconoce todavía. La demo no lo necesita y no está en la política.

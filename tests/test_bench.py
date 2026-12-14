@@ -126,6 +126,47 @@ class QueryFileTests(unittest.TestCase):
         self.assertEqual(list(bench.load_queries(QUERIES, {"q3"})), ["q3_top_countries"])
 
 
+class LargeSuiteTests(unittest.TestCase):
+    def test_large_pairs_and_dialects(self):
+        qs = bench.load_suite(QUERIES, "large")
+        self.assertEqual(sorted(qs), ["q5_large_dataset_profile", "q6_large_grid_taxa"])
+        for pair in qs.values():
+            self.assertIn("approx_count_distinct(", pair["duckdb"])
+            self.assertNotIn("approx_count_distinct(", pair["trino"])
+            self.assertIn("approx_distinct(", pair["trino"])
+            for sql in pair.values():
+                self.assertNotIn(";", sql)
+                self.assertNotIn("read_parquet", sql)
+                self.assertIn("gbif_bench.occurrence", sql)
+                self.assertIn("occurrenceid", sql, "la columna más pesada (~54 GB) lleva el escaneo por encima de 100 GB")
+
+    def test_large_columns_declared_in_glue_table(self):
+        template = (ROOT / "template.yaml").read_text()
+        for col in ("datasetkey", "occurrenceid", "catalognumber", "scientificname", "locality"):
+            self.assertIn(f"{{ Name: {col}, Type: string }}", template)
+
+    def test_suites(self):
+        self.assertEqual(len(bench.load_suite(QUERIES, "base")), 4)
+        self.assertEqual(len(bench.load_suite(QUERIES, "all")), 6)
+        self.assertEqual(list(bench.load_suite(QUERIES, "all", {"q5"})), ["q5_large_dataset_profile"])
+        with self.assertRaises(SystemExit):
+            bench.load_suite(QUERIES, "large", {"q1"})
+
+    def test_large_default_timeout_in_plan(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            bench.main(["--suite", "large"], client_factory=lambda r: None)
+        self.assertIn("Suite: large | Timeout: 900s", buf.getvalue())
+
+    def test_summary_warns_when_large_query_scans_under_100gb(self):
+        b, _ = make(FakeAthena())  # FakeAthena informa 50 GiB escaneados
+        res = b.run_all(bench.load_suite(QUERIES, "large", {"q5"}), runs=1)
+        self.assertIn("AVISO", bench.summarize(res))
+        for r in res:
+            r.data_scanned_bytes = 130 * 10 ** 9
+        self.assertNotIn("AVISO", bench.summarize(res))
+
+
 class BenchFlowTests(unittest.TestCase):
     def test_full_run(self):
         fake = FakeAthena()
