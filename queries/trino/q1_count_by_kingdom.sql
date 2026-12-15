@@ -1,4 +1,4 @@
--- Q1: agregación simple sobre una columna (escaneo columnar barato)
+-- Q1: simple aggregation over one column (cheap columnar scan)
 SELECT kingdom, COUNT(*) AS n
 FROM gbif_bench.occurrence
 GROUP BY kingdom

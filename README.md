@@ -1,25 +1,29 @@
-# Demo: Athena powered by DuckDB vs Athena engine version 3 (Trino)
+# athena-duckdb-vs-trino
 
-Compara tiempo y costo de las **mismas cuatro consultas** en los dos motores de Amazon Athena,
-sobre el dataset público **GBIF Species Occurrences** (AWS Open Data, Parquet, `us-east-1`).
+**Amazon Athena powered by DuckDB vs Athena engine version 3 (Trino)**
 
-> **Estado:** código validado solo en local. **No se ha desplegado ni ejecutado en AWS.**
-> Todos los tiempos y costos de este README son **estimaciones, no mediciones.**
-> Datos técnicos verificados contra la documentación oficial de AWS el 2026-12-05 (ver la sección de fuentes del artículo).
+Compares the time and cost of the **same queries** on both Amazon Athena engines,
+over the public **GBIF Species Occurrences** dataset (AWS Open Data, Parquet, `us-east-1`).
 
-## ⚠️ Antes de empezar
+> **Status:** validated on AWS. The template was deployed to `us-east-1` with CloudFormation
+> without errors, and both suites ran on both engines (December 2026). See `demo-report.md`.
+> Results are not included: run the benchmark to get your own.
+> The cost tables in this README are **estimates, not measurements**.
+> Technical facts checked against the official AWS documentation on 2026-12-05.
 
-- **La Preview de DuckDB se cobra:** 0.35 USD por DPU-hora, por milisegundo, con un mínimo de 100 ms. Athena v3 cobra 5 USD por TB escaneado, con un mínimo de 10 MB.
-- **Solo hay 5 regiones:** `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1` y `ap-northeast-1`. Esta demo solo funciona en `us-east-1`, porque el bucket de GBIF está ahí y DuckDB no lee S3 entre regiones. La plantilla lo impone con una regla.
-- **`read_parquet('s3://...')` usa un solo worker** (máximo 4 DPU). Por eso la demo registra una **tabla Hive en Glue** y la consulta por nombre: así DuckDB Scales puede repartir el trabajo entre varios workers.
-- **`BytesScannedCutoffPerQuery` no frena a DuckDB.** El guardrail de DuckDB es `max-dpu-count` (32 por defecto) más el timeout del script (300 s), que cancela la consulta.
-- **No uses Lake Formation** sobre la ubicación de la tabla: DuckDB no lo soporta.
-- **Es una Preview.** AWS recomienda no usarla en producción hasta la disponibilidad general (GA).
+## ⚠️ Before you start
 
-## Arquitectura
+- **The DuckDB Preview is billed:** 0.35 USD per DPU-hour, per millisecond, with a 100 ms minimum. Athena v3 charges 5 USD per TB scanned, with a 10 MB minimum.
+- **Only 5 Regions:** `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1` and `ap-northeast-1`. This demo only works in `us-east-1`, because the GBIF bucket lives there and DuckDB does not read S3 across Regions. The template enforces this with a rule.
+- **`read_parquet('s3://...')` uses a single worker** (4 DPU at most). That is why the demo registers a **Hive table in Glue** and queries it by name: this lets DuckDB Scales spread the work across several workers.
+- **`BytesScannedCutoffPerQuery` does not stop DuckDB.** The DuckDB guardrail is `max-dpu-count` (32 by default) plus the script timeout (300 s), which cancels the query.
+- **Do not use Lake Formation** on the table location: DuckDB does not support it.
+- **This is a Preview.** AWS recommends not using it in production until general availability (GA).
+
+## Architecture
 
 ```
-                ┌──────────── tu equipo ────────────┐
+                ┌────────── your machine ───────────┐
                 │ bench/bench.py (boto3)            │
                 └──────┬───────────────────┬────────┘
      StartQueryExecution│                   │StartQueryExecution
@@ -28,7 +32,7 @@ sobre el dataset público **GBIF Species Occurrences** (AWS Open Data, Parquet, 
    │ WG athena-bench-duck-…     │ │ WG athena-bench-trino-…     │
    │ Engine: DuckDB             │ │ Engine: Athena engine v3    │
    │ max-dpu-count = 32         │ │ BytesScannedCutoff = 200GiB │
-   │ managed query results      │ │ resultados → S3 (expira 1d) │
+   │ managed query results      │ │ results → S3 (expire 1d)    │
    └──────────────┬─────────────┘ └──────────────┬──────────────┘
                   └──────────┬───────────────────┘
                              ▼
@@ -37,137 +41,146 @@ sobre el dataset público **GBIF Species Occurrences** (AWS Open Data, Parquet, 
      s3://gbif-open-data-us-east-1/occurrence/<snapshot>/occurrence.parquet/
 ```
 
-## Contenido
+## Contents
 
-| Ruta | Qué es |
+| Path | What it is |
 |---|---|
-| `template.yaml` | CloudFormation: bucket de resultados de v3, base y tabla en Glue, dos workgroups y una política IAM mínima (no se adjunta a nadie) |
-| `queries/duckdb/`, `queries/trino/` | Las 4 consultas base, en el dialecto de cada motor |
-| `queries/large/` | Suite de más de 100 GB (Q5, Q6) con la misma estructura |
-| `queries/dialect-pitfalls.sql` | Diferencias silenciosas entre los motores (`5/2`, `regexp_replace`, `concat`…). No forma parte del benchmark |
-| `bench/bench.py` | Ejecuta, espera las métricas de facturación, calcula el costo y escribe un CSV |
-| `tests/test_bench.py` | Tests sin conexión: cliente simulado y validación con `Stubber` contra el modelo de la API de Athena |
-| `scripts/precheck.sh` | Comprobaciones de solo lectura antes de desplegar |
-| `scripts/deploy.sh` | Despliegue. Exige `CONFIRM_SPEND=yes` |
-| `scripts/create-duckdb-workgroup-cli.sh` | Alternativa por CLI si CloudFormation rechaza el workgroup DuckDB |
-| `scripts/teardown.sh` | Borra todo lo que crea la demo |
-| `sample-output/results.sample.csv` | **Datos ficticios**: solo muestran el formato del CSV |
-| `demo-report.md` | Evidencia de lo que se validó y lo que falta |
+| `template.yaml` | CloudFormation: v3 results bucket, Glue database and table, two workgroups and a minimal IAM policy (not attached to anyone) |
+| `queries/duckdb/`, `queries/trino/` | The 4 base queries, in each engine's dialect |
+| `queries/large/` | Suite of queries over 100 GB (Q5, Q6) with the same layout |
+| `queries/dialect-pitfalls.sql` | Silent differences between the engines (`5/2`, `regexp_replace`, `concat`…). Not part of the benchmark |
+| `bench/bench.py` | Runs the queries, waits for billing metrics, computes the cost and writes a CSV |
+| `tests/test_bench.py` | Offline tests: mocked client and `Stubber` validation against the Athena API model |
+| `scripts/precheck.sh` | Read-only checks before deploying |
+| `scripts/deploy.sh` | Deployment. Requires `CONFIRM_SPEND=yes` |
+| `scripts/create-duckdb-workgroup-cli.sh` | Optional CLI fallback for the DuckDB workgroup. Not needed with CloudFormation |
+| `scripts/teardown.sh` | Deletes everything the demo creates |
+| `sample-output/results.sample.csv` | **Fake data**: only shows the CSV format |
+| `demo-report.md` | Validation evidence: what was confirmed on AWS and what was tested locally |
 
-### Las consultas
+### The queries
 
-| # | Qué mide | Diferencia de dialecto |
+| # | What it measures | Dialect difference |
 |---|---|---|
-| Q1 | `COUNT(*)` agrupado por reino | Ninguna |
-| Q2 | Especies distintas (aproximado) por año | `approx_count_distinct` (DuckDB) / `approx_distinct` (Trino) |
-| Q3 | Filtro, agregación y top 20 países | Ninguna. La división usa `CAST(... AS DOUBLE)` para que dé lo mismo en los dos motores |
-| Q4 | Mediana aproximada por familia | `approx_quantile` (DuckDB) / `approx_percentile` (Trino) |
+| Q1 | `COUNT(*)` grouped by kingdom | None |
+| Q2 | Distinct species (approximate) per year | `approx_count_distinct` (DuckDB) / `approx_distinct` (Trino) |
+| Q3 | Filter, aggregation and top 20 countries | None. The division uses `CAST(... AS DOUBLE)` so both engines return the same value |
+| Q4 | Approximate median per family | `approx_quantile` (DuckDB) / `approx_percentile` (Trino) |
 
-### Suite large: consultas de más de 100 GB (`queries/large/`)
+### Large suite: queries over 100 GB (`queries/large/`)
 
-Q1–Q4 escanean entre 0.2 y 28 GB, por debajo de los "100 GB o más" en los que AWS dice que DuckDB es
-hasta 2x más rápido y 50% más barato. La suite `large` comprueba esa afirmación a escala.
+Q1–Q4 scan between 0.2 and 28 GB, below the "100 GB or more" where AWS says DuckDB is
+up to 2x faster and 50% cheaper. The `large` suite tests that claim at scale.
 
-Tamaños por columna **estimados** a partir de los footers Parquet de 40 archivos elegidos al azar
-del snapshot `2026-11-01` (272 GB, 10 346 archivos, ~3.7 mil millones de filas). Las estimaciones de Q2 y Q3
-coinciden con lo medido (±10%).
+Per-column sizes are **estimated** from the Parquet footers of 40 randomly chosen files
+in the `2026-11-01` snapshot (272 GB, 10,346 files, ~3.7 billion rows). The estimates for Q2 and Q3
+match what was measured (±10%).
 
-| # | Qué mide | Columnas pesadas | Escaneo estimado |
+| # | What it measures | Heavy columns | Estimated scan |
 |---|---|---|---|
-| Q5 | Perfil por dataset: distintos aproximados de `occurrenceid`, `catalognumber` y `locality` | occurrenceid, catalognumber, locality, lat/lon | ~133 GB |
-| Q6 | Agregación de alta cardinalidad: celda de 1 grado × `scientificname`, top 100 | occurrenceid, locality, lat/lon, scientificname | ~127 GB |
+| Q5 | Per-dataset profile: approximate distinct `occurrenceid`, `catalognumber` and `locality` | occurrenceid, catalognumber, locality, lat/lon | ~133 GB |
+| Q6 | High-cardinality aggregation: 1-degree cell × `scientificname`, top 100 | occurrenceid, locality, lat/lon, scientificname | ~127 GB |
 
 ```bash
-python bench/bench.py --suite large --runs 3                                  # plan, gratis
+python bench/bench.py --suite large --runs 3                                  # plan, free
 python bench/bench.py --suite large --runs 3 --yes-i-accept-charges --out results/results-large.csv
 ```
 
-- **Hay que volver a desplegar** (`deploy.sh`) para que la tabla de Glue tenga las columnas nuevas. Solo se actualiza la tabla.
-- El timeout por defecto sube a 900 s en `large` y `all`. Las dos consultas caben bajo el corte de 200 GiB de v3.
-- El resumen incluye los GB escaneados (mediana) y avisa si alguna consulta `large` escanea menos de 100 GB.
-- **Costo estimado (NO medido):** v3 ≈ 0.6 USD por consulta, unos 3.6 USD con 3 corridas. DuckDB, extrapolando lo medido en Q3 (28 GB ≈ 0.04 USD), ≈ 0.2 USD por consulta, unos 1.2 USD con 3 corridas.
-- `--suite all` ejecuta las seis consultas.
+- **You must redeploy** (`deploy.sh`) so the Glue table gets the new columns. Only the table is updated.
+- The default timeout rises to 900 s for `large` and `all`. Both queries fit under the v3 200 GiB cutoff.
+- The summary includes scanned GB (median) and warns if any `large` query scans less than 100 GB.
+- **Estimated cost (NOT measured):** v3 ≈ 0.6 USD per query, about 3.6 USD for 3 runs. DuckDB, extrapolating from the measured Q3 (28 GB ≈ 0.04 USD), ≈ 0.2 USD per query, about 1.2 USD for 3 runs.
+- `--suite all` runs all six queries.
 
-## Requisitos
+## Requirements
 
-- Una cuenta de AWS con permisos para CloudFormation, Athena, Glue, S3 e IAM (para crear la política y el *service-linked role* `AWSServiceRoleForAmazonAthena`).
-- AWS CLI y SDK publicados **a partir del 1 de diciembre de 2026**.
-- Python 3.10 o superior y `pip install -r bench/requirements.txt` (boto3 1.44.19 o superior). Con un boto3 anterior, Athena descarta `DpuConsumedInMillis` sin avisar. El script lo detecta y se detiene.
+- An AWS account with permissions for CloudFormation, Athena, Glue, S3 and IAM (to create the policy and the `AWSServiceRoleForAmazonAthena` service-linked role).
+- AWS CLI and SDK released **on or after December 1, 2026**.
+- Python 3.10 or later and `pip install -r bench/requirements.txt` (boto3 1.44.19 or later). With an older boto3, Athena silently drops `DpuConsumedInMillis`. The script detects this and stops.
 
-## Pasos
+## Steps
 
 ```bash
-cd demo
+git clone https://github.com/ashelenlanube/athena-duckdb-vs-trino.git
+cd athena-duckdb-vs-trino
 export REGION=us-east-1
 
-# 0. Tests locales (gratis, sin AWS)
+# 0. Local tests (free, no AWS)
 python -m unittest discover -s tests -v
 
-# 1. Comprobaciones de solo lectura: motor disponible, snapshot de GBIF, SLR, boto3
+# 1. Read-only checks: engine available, GBIF snapshot, SLR, boto3
 GBIF_SNAPSHOT=2026-11-01 ./scripts/precheck.sh
 
-# 2. Desplegar (crea recursos; las consultas son lo que cuesta)
+# 2. Deploy (creates resources; the queries are what cost money)
 CONFIRM_SPEND=yes GBIF_SNAPSHOT=2026-11-01 ./scripts/deploy.sh
-#   Si CloudFormation rechaza el workgroup DuckDB:
+#   Optional: create the DuckDB workgroup with the CLI instead of CloudFormation:
 #   CONFIRM_SPEND=yes CREATE_DUCKDB_WG=false ./scripts/deploy.sh
 #   CONFIRM_SPEND=yes ./scripts/create-duckdb-workgroup-cli.sh
 
-# 3. Ver el plan (no llama a AWS)
+# 3. Show the plan (does not call AWS)
 python bench/bench.py --runs 3
 
-# 4. Ejecutar de verdad (se cobra)
+# 4. Run for real (billed)
 python bench/bench.py --runs 3 --warmup 1 --yes-i-accept-charges --out results/results.csv
 
-# 5. Limpiar
+# 5. Clean up
 ./scripts/teardown.sh
 ```
 
-Sobre el paso 4:
-- **El orden de los motores alterna en cada vuelta**, para que ninguno salga favorecido por la caché de S3.
-- **En v3 se desactiva Query Result Reuse** en cada consulta: se comparan siempre corridas frías.
-- **Las métricas de facturación se leen al final.** `DpuConsumedInMillis` tarda unos 2 minutos en aparecer, así que el script espera hasta `--stats-wait` (240 s) por cada consulta.
-- Si no usas credenciales de administrador, adjunta a tu usuario o rol la política del output `BenchRunnerPolicyArn`.
+About step 4:
+- **Engine order alternates on every round**, so neither engine benefits from the S3 cache.
+- **Query Result Reuse is disabled on v3** for every query: runs are always cold.
+- **Billing metrics are read at the end.** `DpuConsumedInMillis` takes about 2 minutes to appear, so the script waits up to `--stats-wait` (240 s) per query.
+- If you are not using administrator credentials, attach the policy from the `BenchRunnerPolicyArn` output to your user or role.
 
-## Costo estimado de la ejecución completa (NO medido)
+## Estimated cost of a full run (NOT measured)
 
-Supuestos, ninguno medido: 4 consultas × 3 corridas = 12 ejecuciones por motor (más 4 de calentamiento si usas `--warmup 1`), y cada consulta lee las pocas columnas que usa, entre 5 y 40 GB de Parquet.
+Assumptions, none measured: 4 queries × 3 runs = 12 executions per engine (plus 4 warm-up runs with `--warmup 1`), and each query reads only the few columns it uses, between 5 and 40 GB of Parquet.
 
-| Concepto | Cálculo | Estimado |
+| Item | Calculation | Estimate |
 |---|---|---|
 | Athena v3 | 12 × (5–40 GB) × 5 USD/TB | **≈ 0.29 – 2.34 USD** |
 | Athena DuckDB | 12 × (4–32 DPU × 5–30 s) × 0.35 USD/DPU-h | **≈ 0.02 – 1.12 USD** |
-| Glue (peticiones de catálogo), S3 (resultados de v3, que expiran en 1 día) | Pocas peticiones | < 0.05 USD |
-| CloudWatch | Métricas desactivadas en los dos workgroups | 0 |
-| **Total estimado** | | **≈ 0.35 – 3.50 USD** |
+| Glue (catalog requests), S3 (v3 results, expire after 1 day) | Few requests | < 0.05 USD |
+| CloudWatch | Metrics disabled on both workgroups | 0 |
+| **Estimated total** | | **≈ 0.35 – 3.50 USD** |
 
-**Tope por guardrails** (un caso extremo, no una estimación): v3 ≤ 12 × 200 GiB × 5 USD/TB ≈ 11.72 USD, y DuckDB ≤ 12 × 32 DPU × 300 s ≈ 11.20 USD. Lo calcula `python bench/bench.py` en modo plan.
+**Guardrail ceiling** (a worst case, not an estimate): v3 ≤ 12 × 200 GiB × 5 USD/TB ≈ 11.72 USD, and DuckDB ≤ 12 × 32 DPU × 300 s ≈ 11.20 USD. `python bench/bench.py` computes it in plan mode.
 
-Puntos que no están confirmados:
-- **Cobro de consultas fallidas o canceladas en DuckDB:** AWS no lo documenta. El script las calcula igual y lo anota en `cost_note`.
-- **Mínimo de 100 ms con varias DPU:** no está claro cómo se aplica. El script usa `max(DPU-ms, DpuCount × 100 ms)`.
-- **La cifra de "hasta 2x más rápido y 50% más barato en consultas de 100 GB o más"** es una afirmación de AWS sin benchmark publicado. Esta demo **no** la reproduce: usa otro dataset, otras consultas y otra escala.
+Unconfirmed points:
+- **Billing of failed or cancelled DuckDB queries:** AWS does not document it. The script computes the cost anyway and notes it in `cost_note`.
+- **100 ms minimum with several DPU:** it is unclear how it applies. The script uses `max(DPU-ms, DpuCount × 100 ms)`.
+- **The "up to 2x faster and 50% cheaper on queries of 100 GB or more" figure** is an AWS claim with no published benchmark. This demo does **not** reproduce it: it uses a different dataset, different queries and a different scale.
 
-## Limpieza
+## Cleanup
 
-`./scripts/teardown.sh` hace lo siguiente:
-1. Vacía el bucket de resultados de v3.
-2. Borra el stack: workgroups (`RecursiveDeleteOption: true`), base y tabla de Glue, bucket y política.
-3. Borra el workgroup DuckDB si lo creaste por CLI.
+`./scripts/teardown.sh` does the following:
+1. Empties the v3 results bucket.
+2. Deletes the stack: workgroups (`RecursiveDeleteOption: true`), Glue database and table, bucket and policy.
+3. Deletes the DuckDB workgroup if you created it with the CLI.
 
-Después del teardown:
-- **No se toca el bucket público de GBIF.**
-- **Quedan dos cosas, sin costo:** el *service-linked role* `AWSServiceRoleForAmazonAthena` y los resultados administrados de DuckDB, que Athena borra solo a las 24 horas.
+After teardown:
+- **The public GBIF bucket is not touched.**
+- **Two things remain, at no cost:** the `AWSServiceRoleForAmazonAthena` service-linked role and the DuckDB managed query results, which Athena deletes on its own after 24 hours.
 
-Para comprobar que no quedó nada:
+To check that nothing is left:
 ```bash
-aws cloudformation describe-stacks --stack-name athena-duckdb-bench --region us-east-1   # debe fallar: el stack no existe
-aws athena list-work-groups --region us-east-1 --query "WorkGroups[?starts_with(Name,'athena-bench')]"   # debe dar []
+aws cloudformation describe-stacks --stack-name athena-duckdb-bench --region us-east-1   # should fail: the stack does not exist
+aws athena list-work-groups --region us-east-1 --query "WorkGroups[?starts_with(Name,'athena-bench')]"   # should return []
 ```
 
-## Puntos sin verificar (marcados `NO VERIFICADO` en el código)
+## Validated on AWS
 
-1. **Workgroup DuckDB en CloudFormation:** que acepte `SelectedEngineVersion: DuckDB` y la clasificación `athena-execution-properties`. El esquema de cfn-lint 1.61.0 acepta la estructura, pero el valor solo se valida al desplegar.
-2. **Clave de la clasificación:** el ejemplo de CLI publicado en el anuncio usa `"Classification"`, pero el modelo de boto3 1.44.19 **rechaza** esa clave y exige `"Name"`. La plantilla y el script usan `Name`, y el script por CLI reintenta con `Classification` si falla.
-3. ~~**Esquema de GBIF**~~: comprobado el 2026-12-13 contra el footer Parquet del snapshot `2026-11-01`. `gbifid` es `string` en el Parquet, no `bigint`, y la plantilla ya está corregida.
-4. **Columnas de tipo array en el Parquet de GBIF:** si cuentan como "columnas binarias", que según la doc fuerzan un solo worker.
-5. **Permiso `athena:GetQueryResultStream`:** cfn-lint no lo reconoce todavía. La demo no lo necesita y no está en la política.
+Confirmed on a real deployment in `us-east-1` (December 2026). Details in `demo-report.md`.
+
+1. **DuckDB workgroup in CloudFormation:** the template creates it with `SelectedEngineVersion: DuckDB` and the `athena-execution-properties` classification, without errors.
+2. **Classification key:** the CLI example in the announcement uses `"Classification"`, but the boto3 1.44.19 model rejects it and requires `"Name"`. The template uses `Name` and it works.
+3. **GBIF schema:** checked on 2026-12-13 against the Parquet footer of the `2026-11-01` snapshot. `gbifid` is `string` in the Parquet, not `bigint`.
+4. **Multiple DuckDB workers:** with the Glue table, queries used 32, 60 and up to 120 DPU depending on `max-dpu-count`. The table only declares scalar columns, so the array columns in the GBIF Parquet are never read.
+
+## Still unverified
+
+1. **100 ms minimum with several DPU:** how AWS applies it. `bench.py` uses `max(DPU-ms, DpuCount × 100 ms)`.
+2. **Billing of failed or cancelled DuckDB queries:** AWS does not document it.
+3. **Billed cost:** `bench.py` estimates costs from query metrics. They were not compared with the bill.
+4. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.

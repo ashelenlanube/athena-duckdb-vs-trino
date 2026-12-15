@@ -1,4 +1,4 @@
--- Q4: percentil aproximado por familia
+-- Q4: approximate percentile per family
 -- DuckDB: approx_quantile  |  Trino (v3): approx_percentile
 SELECT family,
        COUNT(*) AS n,

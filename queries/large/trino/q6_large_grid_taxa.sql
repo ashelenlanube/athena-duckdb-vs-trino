@@ -1,6 +1,6 @@
--- Q6 (escala >100 GB): agregación de alta cardinalidad (celda de 1 grado x taxón).
--- Escaneo estimado ~127 GB: occurrenceid ~54, locality ~22, decimallatitude ~18,
--- decimallongitude ~18, scientificname ~15 GB. Estresa el reparto entre workers.
+-- Q6 (>100 GB scale): high-cardinality aggregation (1-degree cell x taxon).
+-- Estimated scan ~127 GB: occurrenceid ~54, locality ~22, decimallatitude ~18,
+-- decimallongitude ~18, scientificname ~15 GB. Stresses the split across workers.
 -- DuckDB: approx_count_distinct  |  Trino (v3): approx_distinct
 SELECT floor(decimallatitude) AS lat_cell,
        floor(decimallongitude) AS lon_cell,

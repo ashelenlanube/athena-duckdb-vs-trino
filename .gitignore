@@ -3,4 +3,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 results*.csv
+results/
 !sample-output/results.sample.csv
+venv/
+.DS_Store

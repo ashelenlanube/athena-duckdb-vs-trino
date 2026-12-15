@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Alternativa si CloudFormation rechaza el workgroup DuckDB (desplegar con CREATE_DUCKDB_WG=false).
-# Comando basado en el ejemplo de CLI de la documentación de AWS. Exige CONFIRM_SPEND=yes.
-# NOTA: la doc usa la clave "Classification"; el modelo del SDK usa "Name". Se usa "Name" y,
-# si la API lo rechaza, se reintenta con "Classification".
+# Optional CLI fallback for the DuckDB workgroup (deploy with CREATE_DUCKDB_WG=false).
+# The CloudFormation template creates it without errors, so this is normally not needed.
+# Based on the CLI example in the AWS documentation. Requires CONFIRM_SPEND=yes.
+# NOTE: the docs use the key "Classification"; the SDK model uses "Name". "Name" is tried
+# first and, if the API rejects it, the call is retried with "Classification".
 set -euo pipefail
 REGION="${REGION:-us-east-1}"
 WG="athena-bench-duck-${REGION}"
 MAX_DPU="${DUCKDB_MAX_DPU:-32}"
-[[ "${CONFIRM_SPEND:-}" == "yes" ]] || { echo "Ejecuta con CONFIRM_SPEND=yes $0" >&2; exit 2; }
+[[ "${CONFIRM_SPEND:-}" == "yes" ]] || { echo "Run with CONFIRM_SPEND=yes $0" >&2; exit 2; }
 
 cfg() {
   cat <<JSON

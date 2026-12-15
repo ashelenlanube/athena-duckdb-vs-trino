@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  Demo Athena powered by DuckDB (Preview) vs Athena engine version 3 (Trino)
-  sobre GBIF (AWS Open Data, Parquet, us-east-1). Crea: bucket de resultados v3,
-  base y tabla Glue, dos workgroups y una politica IAM minima (no adjunta a nadie).
-  AVISO: la Preview de DuckDB SE COBRA ($0.35/DPU-hora). Desplegar solo con aprobacion.
+  Demo of Athena powered by DuckDB (Preview) vs Athena engine version 3 (Trino)
+  over GBIF (AWS Open Data, Parquet, us-east-1). Creates: v3 results bucket,
+  Glue database and table, two workgroups and a minimal IAM policy (not attached to anyone).
+  WARNING: the DuckDB Preview IS BILLED ($0.35/DPU-hour). Deploy only with approval.
 
 Parameters:
   GbifSnapshot:
@@ -11,42 +11,42 @@ Parameters:
     Default: "2026-11-01"
     AllowedPattern: "^\\d{4}-\\d{2}-\\d{2}$"
     Description: >
-      Carpeta de snapshot de GBIF (s3://gbif-open-data-us-east-1/occurrence/<fecha>/occurrence.parquet/).
-      NO VERIFICADO: comprueba que existe con
+      GBIF snapshot folder (s3://gbif-open-data-us-east-1/occurrence/<date>/occurrence.parquet/).
+      Snapshots rotate: check that it exists with scripts/precheck.sh or
       aws s3 ls --no-sign-request s3://gbif-open-data-us-east-1/occurrence/
   DuckDbMaxDpu:
     Type: String
     Default: "32"
     AllowedValues: ["4", "8", "16", "32", "60", "64", "96", "124"]
     Description: >
-      Guardrail de costo del workgroup DuckDB (max-dpu-count). >= 8 permite multi-worker.
-      Rango del servicio 0.25-124 (multiplo de 4 por encima de 16). Tope por consulta:
-      124 DPU en us-east-1 (docs de Athena DuckDB Preview, consultado 2026-12-14).
+      Cost guardrail for the DuckDB workgroup (max-dpu-count). >= 8 allows multiple workers.
+      Service range 0.25-124 (multiple of 4 above 16). Per-query ceiling:
+      124 DPU in us-east-1 (Athena DuckDB Preview docs, checked 2026-12-14).
   TrinoBytesCutoff:
     Type: Number
     Default: 214748364800
     MinValue: 10000000
-    Description: Corte por bytes escaneados del workgroup v3 (200 GiB = ~1 USD por consulta). DuckDB lo ignora.
+    Description: Bytes-scanned cutoff for the v3 workgroup (200 GiB = ~1 USD per query). DuckDB ignores it.
   CreateDuckDbWorkgroup:
     Type: String
     Default: "true"
     AllowedValues: ["true", "false"]
     Description: >
-      "false" si CloudFormation rechaza el workgroup DuckDB; entonces crealo con
-      scripts/create-duckdb-workgroup-cli.sh.
+      "false" to skip the DuckDB workgroup and create it with
+      scripts/create-duckdb-workgroup-cli.sh instead.
 
 Rules:
   OnlyUsEast1:
     Assertions:
       - Assert: !Equals [!Ref AWS::Region, us-east-1]
         AssertDescription: >
-          El bucket publico de GBIF esta en us-east-1 y DuckDB en Athena no lee S3 cross-Region.
+          The public GBIF bucket is in us-east-1 and DuckDB on Athena does not read S3 across Regions.
 
 Conditions:
   MakeDuckDbWorkgroup: !Equals [!Ref CreateDuckDbWorkgroup, "true"]
 
 Resources:
-  # Resultados del workgroup v3. El workgroup DuckDB usa managed query results (sin bucket).
+  # Results for the v3 workgroup. The DuckDB workgroup uses managed query results (no bucket).
   ResultsBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
@@ -94,14 +94,16 @@ Resources:
       CatalogId: !Ref AWS::AccountId
       DatabaseInput:
         Name: gbif_bench
-        Description: Demo Athena DuckDB vs v3 (tabla externa sobre datos publicos de GBIF)
+        Description: Athena DuckDB vs v3 demo (external table over public GBIF data)
 
-  # Tabla Hive en Parquet registrada en Glue: requisito para que DuckDB Scales pueda
-  # usar varios workers. read_parquet('s3://...') directo queda limitado a 1 worker (4 DPU).
-  # Solo se declara un subconjunto de columnas escalares (Parquet se lee por nombre).
-  # Nombres y tipos comprobados contra el footer Parquet del snapshot 2026-11-01
-  # (gbifid es string en el Parquet, no bigint). Las columnas de texto pesadas
-  # (occurrenceid, catalognumber, locality, scientificname) alimentan la suite >100 GB.
+  # Hive Parquet table registered in Glue: required for DuckDB Scales to use several
+  # workers. A direct read_parquet('s3://...') is limited to 1 worker (4 DPU).
+  # Verified on AWS: with this table DuckDB scaled up to 120 DPU (max-dpu-count 124).
+  # Only a subset of scalar columns is declared (Parquet is read by name), so the
+  # array columns in the GBIF Parquet are never read.
+  # Names and types checked against the Parquet footer of the 2026-11-01 snapshot
+  # (gbifid is string in the Parquet, not bigint). The heavy text columns
+  # (occurrenceid, catalognumber, locality, scientificname) feed the >100 GB suite.
   GbifOccurrenceTable:
     Type: AWS::Glue::Table
     Properties:
@@ -142,7 +144,7 @@ Resources:
     Type: AWS::Athena::WorkGroup
     Properties:
       Name: !Sub "athena-bench-trino-${AWS::Region}"
-      Description: Athena engine version 3 (Trino) para la comparativa
+      Description: Athena engine version 3 (Trino) for the benchmark
       RecursiveDeleteOption: true
       State: ENABLED
       WorkGroupConfiguration:
@@ -156,17 +158,16 @@ Resources:
           EncryptionConfiguration:
             EncryptionOption: SSE_S3
 
-  # NO VERIFICADO: que CloudFormation acepte "DuckDB" en SelectedEngineVersion y la
-  # clasificacion athena-execution-properties. El esquema de CloudFormation (cfn-lint 1.61.0)
-  # acepta la estructura; el valor solo se valida al desplegar.
-  # Nota: el ejemplo de CLI publicado usa la clave "Classification"; el modelo del SDK
-  # (boto3 1.44.19) y el esquema de CloudFormation usan "Name".
+  # Verified on AWS (us-east-1, December 2026): CloudFormation accepts "DuckDB" in
+  # SelectedEngineVersion and the athena-execution-properties classification.
+  # Note: the published CLI example uses the key "Classification"; the SDK model
+  # (boto3 1.44.19) and the CloudFormation schema use "Name", which is what works here.
   DuckDbWorkgroup:
     Type: AWS::Athena::WorkGroup
     Condition: MakeDuckDbWorkgroup
     Properties:
       Name: !Sub "athena-bench-duck-${AWS::Region}"
-      Description: Athena powered by DuckDB (Preview) para la comparativa
+      Description: Athena powered by DuckDB (Preview) for the benchmark
       RecursiveDeleteOption: true
       State: ENABLED
       WorkGroupConfiguration:
@@ -182,16 +183,16 @@ Resources:
                 min-dpu-count: "1"
                 max-dpu-count: !Ref DuckDbMaxDpu
 
-  # Politica minima para quien ejecute bench/bench.py. No se adjunta a nadie:
-  # adjuntala tu a tu usuario o rol si no usas credenciales de administrador.
+  # Minimal policy for whoever runs bench/bench.py. It is not attached to anyone:
+  # attach it to your user or role if you are not using administrator credentials.
   BenchRunnerPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: Permisos minimos para ejecutar la comparativa Athena DuckDB vs v3
+      Description: Minimal permissions to run the Athena DuckDB vs v3 benchmark
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # athena:GetQueryResultStream (streaming Arrow) no hace falta: bench.py no lo usa.
+          # athena:GetQueryResultStream (Arrow streaming) is not needed: bench.py does not use it.
           - Sid: AthenaOnBenchWorkgroups
             Effect: Allow
             Action:
@@ -249,7 +250,7 @@ Outputs:
   TrinoWorkgroupName:
     Value: !Ref TrinoWorkgroup
   DuckDbWorkgroupName:
-    Value: !If [MakeDuckDbWorkgroup, !Ref DuckDbWorkgroup, !Sub "athena-bench-duck-${AWS::Region} (crear por CLI)"]
+    Value: !If [MakeDuckDbWorkgroup, !Ref DuckDbWorkgroup, !Sub "athena-bench-duck-${AWS::Region} (create with CLI)"]
   ResultsBucketName:
     Value: !Ref ResultsBucket
   BenchRunnerPolicyArn:

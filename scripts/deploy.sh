@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Despliega la plantilla. Crea recursos que pueden generar costo: exige CONFIRM_SPEND=yes.
+# Deploys the template. It creates resources that can incur charges: requires CONFIRM_SPEND=yes.
 set -euo pipefail
 REGION="${REGION:-us-east-1}"
 STACK="${STACK:-athena-duckdb-bench}"
@@ -9,7 +9,7 @@ CREATE_DUCK_WG="${CREATE_DUCKDB_WG:-true}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 if [[ "${CONFIRM_SPEND:-}" != "yes" ]]; then
-  echo "Este despliegue crea recursos en AWS. Ejecuta con CONFIRM_SPEND=yes $0" >&2
+  echo "This deployment creates resources in AWS. Run with CONFIRM_SPEND=yes $0" >&2
   exit 2
 fi
 

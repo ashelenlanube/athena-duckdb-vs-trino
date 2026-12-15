@@ -1,8 +1,8 @@
-"""Tests sin conexión de bench/bench.py. Ninguno llama a AWS.
+"""Offline tests for bench/bench.py. None of them call AWS.
 
 python -m unittest discover -s tests -v
-El test con Stubber necesita boto3/botocore instalados (valida las llamadas contra el
-modelo oficial de la API de Athena); se omite si no están.
+The Stubber test needs boto3/botocore installed (it validates the calls against the
+official Athena API model); it is skipped if they are missing.
 """
 import csv
 import io
@@ -31,7 +31,7 @@ class Clock:
 
 
 class FakeAthena:
-    """Simula Athena: las consultas tardan `polls` sondeos y DuckDB publica DPU tarde."""
+    """Fake Athena: queries take `polls` polls and DuckDB publishes DPU late."""
 
     def __init__(self, polls=2, dpu_ms_delay=1, hang=False, fail=None):
         self.polls, self.dpu_ms_delay, self.hang, self.fail = polls, dpu_ms_delay, hang, fail or set()
@@ -92,7 +92,7 @@ class CostTests(unittest.TestCase):
         self.assertEqual(bench.trino_cost_usd(10 ** 12, "FAILED"), 0.0)
 
     def test_duckdb_pricing_page_example(self):
-        # Precio oficial: 4 DPU x 2 s = 8000 DPU-ms -> 0.0007778 USD
+        # Official pricing example: 4 DPU x 2 s = 8000 DPU-ms -> 0.0007778 USD
         self.assertAlmostEqual(bench.duckdb_cost_usd(8000, 4), 0.0007778, places=7)
 
     def test_duckdb_small_lookup_example(self):
@@ -118,8 +118,8 @@ class QueryFileTests(unittest.TestCase):
         self.assertIn("approx_percentile", q4["trino"])
         for pair in qs.values():
             for sql in pair.values():
-                self.assertNotIn(";", sql, "Athena: una sola sentencia y sin ';'")
-                self.assertNotIn("read_parquet", sql, "read_parquet limita DuckDB a 1 worker")
+                self.assertNotIn(";", sql, "Athena: a single statement and no ';'")
+                self.assertNotIn("read_parquet", sql, "read_parquet limits DuckDB to 1 worker")
                 self.assertIn("gbif_bench.occurrence", sql)
 
     def test_only_filter(self):
@@ -138,7 +138,7 @@ class LargeSuiteTests(unittest.TestCase):
                 self.assertNotIn(";", sql)
                 self.assertNotIn("read_parquet", sql)
                 self.assertIn("gbif_bench.occurrence", sql)
-                self.assertIn("occurrenceid", sql, "la columna más pesada (~54 GB) lleva el escaneo por encima de 100 GB")
+                self.assertIn("occurrenceid", sql, "the heaviest column (~54 GB) pushes the scan above 100 GB")
 
     def test_large_columns_declared_in_glue_table(self):
         template = (ROOT / "template.yaml").read_text()
@@ -159,12 +159,12 @@ class LargeSuiteTests(unittest.TestCase):
         self.assertIn("Suite: large | Timeout: 900s", buf.getvalue())
 
     def test_summary_warns_when_large_query_scans_under_100gb(self):
-        b, _ = make(FakeAthena())  # FakeAthena informa 50 GiB escaneados
+        b, _ = make(FakeAthena())  # FakeAthena reports 50 GiB scanned
         res = b.run_all(bench.load_suite(QUERIES, "large", {"q5"}), runs=1)
-        self.assertIn("AVISO", bench.summarize(res))
+        self.assertIn("WARNING", bench.summarize(res))
         for r in res:
             r.data_scanned_bytes = 130 * 10 ** 9
-        self.assertNotIn("AVISO", bench.summarize(res))
+        self.assertNotIn("WARNING", bench.summarize(res))
 
 
 class BenchFlowTests(unittest.TestCase):
@@ -177,15 +177,15 @@ class BenchFlowTests(unittest.TestCase):
         self.assertTrue(all(r.state == "SUCCEEDED" for r in res))
         duck = [r for r in res if r.engine == "duckdb"]
         trino = [r for r in res if r.engine == "trino"]
-        self.assertTrue(all(r.dpu_consumed_ms == 8000.0 for r in duck), "esperó a DpuConsumedInMillis")
+        self.assertTrue(all(r.dpu_consumed_ms == 8000.0 for r in duck), "waited for DpuConsumedInMillis")
         self.assertTrue(all(abs(r.cost_usd - 0.0007778) < 1e-6 for r in duck))
         self.assertTrue(all(abs(r.cost_usd - 50 / 1024 * 5) < 1e-9 for r in trino))
         starts = [kw for op, kw in fake.calls if op == "start"]
         for kw in starts:
             reuse = "ResultReuseConfiguration" in kw
-            self.assertEqual(reuse, "trino" in kw["WorkGroup"], "reuse solo y siempre en v3")
+            self.assertEqual(reuse, "trino" in kw["WorkGroup"], "reuse disabled only and always on v3")
             self.assertEqual(kw["QueryExecutionContext"]["Database"], "gbif_bench")
-        # orden alternado entre vueltas
+        # engine order alternates between rounds
         self.assertIn("duck", starts[0]["WorkGroup"])
         self.assertIn("trino", starts[8]["WorkGroup"])
 
@@ -232,18 +232,18 @@ class BenchFlowTests(unittest.TestCase):
             rows = list(csv.DictReader(p.open()))
         self.assertEqual(len(rows), 2)
         self.assertEqual(set(rows[0]), set(bench.CSV_FIELDS))
-        self.assertIn("TOTAL estimado USD", bench.summarize(res))
+        self.assertIn("Estimated TOTAL USD", bench.summarize(res))
 
 
 class SafeDefaultTests(unittest.TestCase):
     def test_plan_mode_never_creates_client(self):
         def boom(region):
-            raise AssertionError("no debe crear cliente AWS sin --yes-i-accept-charges")
+            raise AssertionError("must not create an AWS client without --yes-i-accept-charges")
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = bench.main(["--runs", "3"], client_factory=boom)
         self.assertEqual(rc, 0)
-        self.assertIn("MODO PLAN", buf.getvalue())
+        self.assertIn("PLAN MODE", buf.getvalue())
 
     def test_confirmed_mode_uses_factory(self):
         fake = FakeAthena(polls=0, dpu_ms_delay=0)
@@ -273,20 +273,20 @@ def _sdk_knows_duckdb():
     return "DpuConsumedInMillis" in c.meta.service_model.shape_for("QueryExecutionStatistics").members
 
 
-@unittest.skipIf(boto3 is None, "boto3 no instalado")
+@unittest.skipIf(boto3 is None, "boto3 not installed")
 class SdkVersionGuardTests(unittest.TestCase):
     def test_guard_matches_model(self):
         c = boto3.client("athena", region_name="us-east-1", aws_access_key_id="x", aws_secret_access_key="x")
         if _sdk_knows_duckdb():
-            bench.require_duckdb_aware_sdk(c)  # no aborta
+            bench.require_duckdb_aware_sdk(c)  # does not abort
         else:
             with self.assertRaises(SystemExit):
                 bench.require_duckdb_aware_sdk(c)
 
 
-@unittest.skipUnless(_sdk_knows_duckdb(), "boto3 sin campos de DuckDB (requiere >= 1.44.19)")
+@unittest.skipUnless(_sdk_knows_duckdb(), "boto3 without DuckDB fields (requires >= 1.44.19)")
 class StubberShapeTests(unittest.TestCase):
-    """Valida que las peticiones y los campos leídos existen en el modelo oficial de Athena."""
+    """Validates that the requests and the fields read exist in the official Athena model."""
 
     def test_api_shapes(self):
         c = boto3.client("athena", region_name="us-east-1",
@@ -330,7 +330,7 @@ class StubberShapeTests(unittest.TestCase):
             clk = Clock()
             b2 = bench.Bench(c, {}, "gbif_bench", query_timeout_s=-1, sleep=clk.sleep, now=clk.now,
                              log=lambda m: None)
-            # timeout inmediato: start + stop, sin get (valida shapes de start v3 y stop)
+            # immediate timeout: start + stop, no get (validates the v3 start and stop shapes)
             b2.c.get_query_execution = lambda **k: {"QueryExecution": {"Status": {"State": "RUNNING"}}}
             r2 = b2.execute(bench.Run("trino", "q1", 0, "athena-bench-trino-us-east-1"), "SELECT 1")
             self.assertEqual(r2.state, "CANCELLED")

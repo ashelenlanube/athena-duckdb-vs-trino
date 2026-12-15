@@ -1,5 +1,5 @@
--- Q5 (escala >100 GB): perfil por dataset leyendo las columnas de texto más pesadas.
--- Escaneo estimado ~133 GB (snapshot 2026-11-01): occurrenceid ~54, catalognumber ~22,
+-- Q5 (>100 GB scale): per-dataset profile reading the heaviest text columns.
+-- Estimated scan ~133 GB (snapshot 2026-11-01): occurrenceid ~54, catalognumber ~22,
 -- locality ~22, decimallatitude ~18, decimallongitude ~18 GB.
 -- DuckDB: approx_count_distinct  |  Trino (v3): approx_distinct
 SELECT datasetkey,
