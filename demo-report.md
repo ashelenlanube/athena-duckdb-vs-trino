@@ -14,11 +14,12 @@ Confirmed on a real deployment in `us-east-1`:
 - **The array columns in the GBIF Parquet do not limit scaling:** the table only declares scalar columns, so they are never read.
 - **`DpuConsumedInMillis` and `DpuCount` are published** and `bench.py` collects them.
 - **Base suite (Q1–Q4) and large suite (Q5–Q6)** completed on both engines.
+- **The `bench.py` cost estimates match the bill** (Cost Explorer): v3 matched exactly on both dates. DuckDB matched exactly for the large suite and came out 5% above the estimate for the base suite. The base suite estimate must be multiplied by 4/3, because the warm-up run is billed but not recorded. Total Athena cost: about 17.36 USD.
 
 Not confirmed by the deployment:
 - **`BenchRunnerPolicy`:** the runs used an IAM user with `AdministratorAccess` (checked in CloudTrail). The stack created the policy, but it was never attached to anyone, so it is untested.
 
-Results are not included in the repository. The costs `bench.py` reports are estimated from query metrics, not taken from the bill.
+Results are not included in the repository.
 
 ## Local validation (2026-12-05)
 
@@ -66,4 +67,3 @@ Additional checks:
 - That `BenchRunnerPolicy` is enough to run `bench.py`.
 - How the 100 ms minimum applies with several DPU.
 - Billing of failed or cancelled DuckDB queries.
-- Actual billed cost: the costs come from query metrics, not from the bill.

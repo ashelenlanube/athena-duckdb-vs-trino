@@ -145,6 +145,8 @@ Assumptions, none measured: 4 queries × 3 runs = 12 executions per engine (plus
 | CloudWatch | Metrics disabled on both workgroups | 0 |
 | **Estimated total** | | **≈ 0.35 – 3.50 USD** |
 
+**Actual cost of this run** (base suite, 3 runs plus 1 warm-up, 2026-12-12): about 1.39 USD in Athena, within the estimated range.
+
 **Guardrail ceiling** (a worst case, not an estimate): v3 ≤ 12 × 200 GiB × 5 USD/TB ≈ 11.72 USD, and DuckDB ≤ 12 × 32 DPU × 300 s ≈ 11.20 USD. `python bench/bench.py` computes it in plan mode.
 
 Unconfirmed points:
@@ -177,14 +179,14 @@ Confirmed on a real deployment in `us-east-1` (December 2026). Details in `demo-
 2. **Classification key:** the CLI example in the announcement uses `"Classification"`, but the boto3 1.44.19 model rejects it and requires `"Name"`. The template uses `Name` and it works.
 3. **GBIF schema:** checked on 2026-12-13 against the Parquet footer of the `2026-11-01` snapshot. `gbifid` is `string` in the Parquet, not `bigint`.
 4. **Multiple DuckDB workers:** with the Glue table, queries used 32, 60 and up to 120 DPU depending on `max-dpu-count`. The table only declares scalar columns, so the array columns in the GBIF Parquet are never read.
+5. **Billed cost:** reconciled with Cost Explorer. Round 1 (base suite, `--warmup 1`, 2026-12-12) billed 0.48 USD in DPU-hours and 0.90 USD in TB scanned. The v3 figure matches the `bench.py` estimate × 4/3 (the warm-up run is billed but not recorded), and DuckDB comes out 5% above it. Rounds 2–4 (large suite at 32, 60 and 124 DPU, no warm-up, 2026-12-14) billed 4.60 and 11.37 USD, which match the sum of the three rounds' estimates. Total Athena cost: about 17.36 USD.
 
 ## Still unverified
 
 1. **100 ms minimum with several DPU:** how AWS applies it. `bench.py` uses `max(DPU-ms, DpuCount × 100 ms)`.
 2. **Billing of failed or cancelled DuckDB queries:** AWS does not document it.
-3. **Billed cost:** `bench.py` estimates costs from query metrics. They were not compared with the bill.
-4. **`BenchRunnerPolicy`:** the benchmark has not been run with only this policy. The validated runs used administrator credentials.
-5. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
+3. **`BenchRunnerPolicy`:** the benchmark has not been run with only this policy. The validated runs used administrator credentials.
+4. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
 
 ## License
 
