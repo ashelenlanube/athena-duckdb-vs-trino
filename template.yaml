@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   Demo of Athena powered by DuckDB (Preview) vs Athena engine version 3 (Trino)
   over GBIF (AWS Open Data, Parquet, us-east-1). Creates: v3 results bucket,
-  Glue database and table, two workgroups and a minimal IAM policy (not attached to anyone).
+  Glue database and table, and two workgroups.
   WARNING: the DuckDB Preview IS BILLED ($0.35/DPU-hour). Deploy only with approval.
 
 Parameters:
@@ -183,68 +183,6 @@ Resources:
                 min-dpu-count: "1"
                 max-dpu-count: !Ref DuckDbMaxDpu
 
-  # Policy meant to be the minimum for whoever runs bench/bench.py. It is not attached to anyone.
-  # UNVERIFIED: the validated runs used administrator credentials; the benchmark has not
-  # been run with only this policy. Attaching it may surface AccessDenied errors to fix.
-  BenchRunnerPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Properties:
-      Description: Minimal permissions to run the Athena DuckDB vs v3 benchmark
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          # athena:GetQueryResultStream (Arrow streaming) is not needed: bench.py does not use it.
-          - Sid: AthenaOnBenchWorkgroups
-            Effect: Allow
-            Action:
-              - athena:StartQueryExecution
-              - athena:GetQueryExecution
-              - athena:GetQueryResults
-              - athena:StopQueryExecution
-              - athena:GetWorkGroup
-            Resource:
-              - !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/athena-bench-trino-${AWS::Region}"
-              - !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/athena-bench-duck-${AWS::Region}"
-          - Sid: GlueReadBenchTable
-            Effect: Allow
-            Action:
-              - glue:GetDatabase
-              - glue:GetDatabases
-              - glue:GetTable
-              - glue:GetTables
-              - glue:GetPartitions
-            Resource:
-              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
-              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/gbif_bench"
-              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/gbif_bench/*"
-          - Sid: ReadGbifPublicData
-            Effect: Allow
-            Action:
-              - s3:GetObject
-              - s3:ListBucket
-              - s3:GetBucketLocation
-            Resource:
-              - !Sub "arn:${AWS::Partition}:s3:::gbif-open-data-us-east-1"
-              - !Sub "arn:${AWS::Partition}:s3:::gbif-open-data-us-east-1/occurrence/*"
-          - Sid: TrinoResultsBucket
-            Effect: Allow
-            Action:
-              - s3:GetObject
-              - s3:PutObject
-              - s3:ListBucket
-              - s3:GetBucketLocation
-              - s3:AbortMultipartUpload
-            Resource:
-              - !GetAtt ResultsBucket.Arn
-              - !Sub "${ResultsBucket.Arn}/*"
-          - Sid: AthenaServiceLinkedRoleForDuckDb
-            Effect: Allow
-            Action: iam:CreateServiceLinkedRole
-            Resource: !Sub "arn:${AWS::Partition}:iam::*:role/aws-service-role/ops.athena.amazonaws.com/AWSServiceRoleForAmazonAthena"
-            Condition:
-              StringEquals:
-                iam:AWSServiceName: ops.athena.amazonaws.com
-
 Outputs:
   Database:
     Value: !Ref GbifDatabase
@@ -254,5 +192,3 @@ Outputs:
     Value: !If [MakeDuckDbWorkgroup, !Ref DuckDbWorkgroup, !Sub "athena-bench-duck-${AWS::Region} (create with CLI)"]
   ResultsBucketName:
     Value: !Ref ResultsBucket
-  BenchRunnerPolicyArn:
-    Value: !Ref BenchRunnerPolicy

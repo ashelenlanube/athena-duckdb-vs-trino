@@ -17,7 +17,7 @@ Confirmed on a real deployment in `us-east-1`:
 - **The `bench.py` cost estimates match the bill** (Cost Explorer): v3 matched exactly on both dates. DuckDB matched exactly for the large suite and came out 5% above the estimate for the base suite. The base suite estimate must be multiplied by 4/3, because the warm-up run is billed but not recorded. Total Athena cost: about 17.36 USD.
 
 Not confirmed by the deployment:
-- **`BenchRunnerPolicy`:** the runs used an IAM user with `AdministratorAccess` (checked in CloudTrail). The stack created the policy, but it was never attached to anyone, so it is untested.
+- **`BenchRunnerPolicy`:** the runs used an IAM user with `AdministratorAccess` (checked in CloudTrail). The stack created the policy, but it was never attached to anyone, so it is untested. It was removed from the template on 2026-12-16.
 
 Results are not included in the repository.
 
@@ -64,6 +64,5 @@ Additional checks:
 3. boto3 1.34.46 does not know `DpuCount` or `DpuConsumedInMillis` and would silently drop them. `require_duckdb_aware_sdk()` and `boto3>=1.44.19` in requirements were added.
 
 ## Still unverified
-- That `BenchRunnerPolicy` is enough to run `bench.py`.
 - How the 100 ms minimum applies with several DPU.
 - Billing of failed or cancelled DuckDB queries.

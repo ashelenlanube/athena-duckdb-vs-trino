@@ -45,7 +45,7 @@ over the public **GBIF Species Occurrences** dataset (AWS Open Data, Parquet, `u
 
 | Path | What it is |
 |---|---|
-| `template.yaml` | CloudFormation: v3 results bucket, Glue database and table, two workgroups and an IAM policy meant to be minimal (not attached to anyone, untested) |
+| `template.yaml` | CloudFormation: v3 results bucket, Glue database and table, and two workgroups |
 | `queries/duckdb/`, `queries/trino/` | The 4 base queries, in each engine's dialect |
 | `queries/large/` | Suite of queries over 100 GB (Q5, Q6) with the same layout |
 | `queries/dialect-pitfalls.sql` | Silent differences between the engines (`5/2`, `regexp_replace`, `concat`…). Not part of the benchmark |
@@ -94,7 +94,7 @@ python bench/bench.py --suite large --runs 3 --yes-i-accept-charges --out result
 
 ## Requirements
 
-- An AWS account with permissions for CloudFormation, Athena, Glue, S3 and IAM (to create the policy and the `AWSServiceRoleForAmazonAthena` service-linked role).
+- An AWS account with permissions for CloudFormation, Athena, Glue, S3 and IAM (Athena creates the `AWSServiceRoleForAmazonAthena` service-linked role with the DuckDB workgroup).
 - AWS CLI and SDK released **on or after December 1, 2026**.
 - Python 3.10 or later and `pip install -r bench/requirements.txt` (boto3 1.44.19 or later). With an older boto3, Athena silently drops `DpuConsumedInMillis`. The script detects this and stops.
 
@@ -131,7 +131,6 @@ About step 4:
 - **Engine order alternates on every round**, so neither engine benefits from the S3 cache.
 - **Query Result Reuse is disabled on v3** for every query: runs are always cold.
 - **Billing metrics are read at the end.** `DpuConsumedInMillis` takes about 2 minutes to appear, so the script waits up to `--stats-wait` (240 s) per query.
-- The validated runs used administrator credentials. The `BenchRunnerPolicyArn` output is a policy written to be the minimum needed for `bench.py`, but nobody has run the benchmark with only that policy. If you try it, expect possible `AccessDenied` errors and adjust it.
 
 ## Estimated cost of a full run (NOT measured)
 
@@ -158,7 +157,7 @@ Unconfirmed points:
 
 `./scripts/teardown.sh` does the following:
 1. Empties the v3 results bucket.
-2. Deletes the stack: workgroups (`RecursiveDeleteOption: true`), Glue database and table, bucket and policy.
+2. Deletes the stack: workgroups (`RecursiveDeleteOption: true`), Glue database and table, and bucket.
 3. Deletes the DuckDB workgroup if you created it with the CLI.
 
 After teardown:
@@ -185,8 +184,6 @@ Confirmed on a real deployment in `us-east-1` (December 2026). Details in `demo-
 
 1. **100 ms minimum with several DPU:** how AWS applies it. `bench.py` uses `max(DPU-ms, DpuCount × 100 ms)`.
 2. **Billing of failed or cancelled DuckDB queries:** AWS does not document it.
-3. **`BenchRunnerPolicy`:** the benchmark has not been run with only this policy. The validated runs used administrator credentials.
-4. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
 
 ## License
 

@@ -17,7 +17,6 @@ aws cloudformation deploy \
   --region "$REGION" \
   --stack-name "$STACK" \
   --template-file "$HERE/template.yaml" \
-  --capabilities CAPABILITY_IAM \
   --parameter-overrides GbifSnapshot="$SNAPSHOT" DuckDbMaxDpu="$MAX_DPU" CreateDuckDbWorkgroup="$CREATE_DUCK_WG" \
   --tags project=athena-duckdb-bench
 
