@@ -183,8 +183,9 @@ Resources:
                 min-dpu-count: "1"
                 max-dpu-count: !Ref DuckDbMaxDpu
 
-  # Minimal policy for whoever runs bench/bench.py. It is not attached to anyone:
-  # attach it to your user or role if you are not using administrator credentials.
+  # Policy meant to be the minimum for whoever runs bench/bench.py. It is not attached to anyone.
+  # UNVERIFIED: the validated runs used administrator credentials; the benchmark has not
+  # been run with only this policy. Attaching it may surface AccessDenied errors to fix.
   BenchRunnerPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:

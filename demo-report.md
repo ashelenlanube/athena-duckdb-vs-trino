@@ -15,6 +15,9 @@ Confirmed on a real deployment in `us-east-1`:
 - **`DpuConsumedInMillis` and `DpuCount` are published** and `bench.py` collects them.
 - **Base suite (Q1–Q4) and large suite (Q5–Q6)** completed on both engines.
 
+Not confirmed by the deployment:
+- **`BenchRunnerPolicy`:** the runs used an IAM user with `AdministratorAccess` (checked in CloudTrail). The stack created the policy, but it was never attached to anyone, so it is untested.
+
 Results are not included in the repository. The costs `bench.py` reports are estimated from query metrics, not taken from the bill.
 
 ## Local validation (2026-12-05)
@@ -60,6 +63,7 @@ Additional checks:
 3. boto3 1.34.46 does not know `DpuCount` or `DpuConsumedInMillis` and would silently drop them. `require_duckdb_aware_sdk()` and `boto3>=1.44.19` in requirements were added.
 
 ## Still unverified
+- That `BenchRunnerPolicy` is enough to run `bench.py`.
 - How the 100 ms minimum applies with several DPU.
 - Billing of failed or cancelled DuckDB queries.
 - Actual billed cost: the costs come from query metrics, not from the bill.

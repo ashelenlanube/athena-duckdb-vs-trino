@@ -45,7 +45,7 @@ over the public **GBIF Species Occurrences** dataset (AWS Open Data, Parquet, `u
 
 | Path | What it is |
 |---|---|
-| `template.yaml` | CloudFormation: v3 results bucket, Glue database and table, two workgroups and a minimal IAM policy (not attached to anyone) |
+| `template.yaml` | CloudFormation: v3 results bucket, Glue database and table, two workgroups and an IAM policy meant to be minimal (not attached to anyone, untested) |
 | `queries/duckdb/`, `queries/trino/` | The 4 base queries, in each engine's dialect |
 | `queries/large/` | Suite of queries over 100 GB (Q5, Q6) with the same layout |
 | `queries/dialect-pitfalls.sql` | Silent differences between the engines (`5/2`, `regexp_replace`, `concat`…). Not part of the benchmark |
@@ -131,7 +131,7 @@ About step 4:
 - **Engine order alternates on every round**, so neither engine benefits from the S3 cache.
 - **Query Result Reuse is disabled on v3** for every query: runs are always cold.
 - **Billing metrics are read at the end.** `DpuConsumedInMillis` takes about 2 minutes to appear, so the script waits up to `--stats-wait` (240 s) per query.
-- If you are not using administrator credentials, attach the policy from the `BenchRunnerPolicyArn` output to your user or role.
+- The validated runs used administrator credentials. The `BenchRunnerPolicyArn` output is a policy written to be the minimum needed for `bench.py`, but nobody has run the benchmark with only that policy. If you try it, expect possible `AccessDenied` errors and adjust it.
 
 ## Estimated cost of a full run (NOT measured)
 
@@ -183,4 +183,5 @@ Confirmed on a real deployment in `us-east-1` (December 2026). Details in `demo-
 1. **100 ms minimum with several DPU:** how AWS applies it. `bench.py` uses `max(DPU-ms, DpuCount × 100 ms)`.
 2. **Billing of failed or cancelled DuckDB queries:** AWS does not document it.
 3. **Billed cost:** `bench.py` estimates costs from query metrics. They were not compared with the bill.
-4. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
+4. **`BenchRunnerPolicy`:** the benchmark has not been run with only this policy. The validated runs used administrator credentials.
+5. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
