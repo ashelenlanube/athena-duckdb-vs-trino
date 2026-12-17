@@ -185,3 +185,9 @@ Confirmed on a real deployment in `us-east-1` (December 2026). Details in `demo-
 3. **Billed cost:** `bench.py` estimates costs from query metrics. They were not compared with the bill.
 4. **`BenchRunnerPolicy`:** the benchmark has not been run with only this policy. The validated runs used administrator credentials.
 5. **`athena:GetQueryResultStream` permission:** cfn-lint does not recognize it yet. The demo does not need it and it is not in the policy.
+
+## License
+
+The code and documentation in this repository are released under the [MIT License](LICENSE).
+
+The license does not cover the GBIF data. This repository does not include any GBIF data: the queries read it from the public AWS Open Data bucket. Each GBIF dataset carries its own license (CC0, CC BY or CC BY-NC), and GBIF asks you to cite the data if you publish results based on it. See the [GBIF terms of use](https://www.gbif.org/terms) and [citation guidelines](https://www.gbif.org/citation-guidelines).
